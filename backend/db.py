@@ -124,6 +124,11 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         CREATE INDEX idx_password_resets_user ON password_resets(user_id);
     """),
+    (3, """
+        -- Removal engine: authorized-agent consent + request channel tracking
+        ALTER TABLE users ADD COLUMN agent_authorized_at REAL;
+        ALTER TABLE removal_requests ADD COLUMN method TEXT;
+    """),
 ]
 
 

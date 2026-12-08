@@ -22,6 +22,7 @@ from flask import Flask, send_from_directory
 
 from .auth import bp as auth_bp
 from .api import bp as api_bp
+from .admin import bp as admin_bp
 from .stripe_billing import bp as billing_bp
 from .db import close_db, init_db
 from .worker import start_scheduler
@@ -42,6 +43,7 @@ def create_app() -> Flask:
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(api_bp)
+    app.register_blueprint(admin_bp)
     app.register_blueprint(billing_bp)
     app.teardown_appcontext(close_db)
 

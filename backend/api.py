@@ -131,6 +131,31 @@ def list_removals():
     return jsonify(removals=out)
 
 
+# ----- Authorized-agent consent ---------------------------------------------
+
+@bp.post("/agent/authorize")
+@login_required
+def authorize_agent():
+    """Customer designates ID Delete as their authorized agent for
+    deletion/opt-out requests (CCPA §1798.185 agent provisions and
+    equivalents). Timestamped; revocable below."""
+    db = get_db()
+    db.execute("UPDATE users SET agent_authorized_at = ?, updated_at = ? WHERE id = ?",
+               (now(), now(), g.user["id"]))
+    db.commit()
+    return jsonify(ok=True, authorizedAt=now())
+
+
+@bp.delete("/agent/authorize")
+@login_required
+def revoke_agent():
+    db = get_db()
+    db.execute("UPDATE users SET agent_authorized_at = NULL, updated_at = ? WHERE id = ?",
+               (now(), g.user["id"]))
+    db.commit()
+    return jsonify(ok=True)
+
+
 # ----- Brokers catalogue ---------------------------------------------------
 
 @bp.get("/brokers")

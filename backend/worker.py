@@ -183,6 +183,8 @@ def start_scheduler() -> BackgroundScheduler:
         return _scheduler
     sched = BackgroundScheduler(daemon=True)
     sched.add_job(process_removal_queue, "interval", minutes=1, id="removals", max_instances=1)
+    from .removal_engine import process_email_optouts
+    sched.add_job(process_email_optouts, "interval", minutes=10, id="email_optouts", max_instances=1)
     sched.add_job(check_removal_statuses, "interval", minutes=5, id="status_checks", max_instances=1)
     sched.add_job(monthly_rescan, "cron", hour=4, minute=0, id="monthly_rescan", max_instances=1)
     sched.add_job(send_monthly_digests, "cron", day=1, hour=9, minute=0, id="monthly_digests", max_instances=1)
