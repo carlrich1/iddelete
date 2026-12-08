@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4f46e5">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+<title>California DROP Setup — ID Delete</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<style>
+  .drop-wrap { max-width: 760px; margin: 0 auto; padding: 32px 18px 90px; }
+  .drop-step { display: flex; gap: 16px; margin-bottom: 26px; }
+  .drop-num { flex: 0 0 38px; height: 38px; border-radius: 50%; background: #4f46e5; color: #fff;
+              font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .drop-step h3 { margin: 6px 0 6px; }
+  .drop-step p { margin: 0 0 8px; color: #475569; }
+  .copy-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;
+              font-family: monospace; font-size: .9rem; display: flex; justify-content: space-between;
+              align-items: center; gap: 10px; }
+</style>
+</head>
+<body style="background:#fff">
+
+<div class="drop-wrap">
+  <a class="logo" href="dashboard.html" style="font-weight:800;font-size:1.2rem;color:#0f172a;text-decoration:none">ID Delete</a>
+  <h1 style="margin:18px 0 8px">Delete yourself from 600+ data brokers with one request</h1>
+  <p style="color:#475569;font-size:1.05rem">
+    California's Delete Act created <strong>DROP</strong> — the state's official Delete Request and
+    Opt-out Platform. One verified request tells every data broker registered in California to delete
+    your personal information. Starting <strong>August 1, 2026</strong>, brokers that ignore it face
+    fines of $200 per request, per day. This is the strongest removal tool that exists, and it's free.
+  </p>
+
+  <div class="alert info" style="margin:20px 0 30px"><div>
+    <strong>10 minutes, once.</strong> The state requires you to create the account yourself (they verify
+    your California residency). After that, ID Delete handles everything else — including the hundreds of
+    sites DROP doesn't cover.
+  </div></div>
+
+  <div class="drop-step">
+    <div class="drop-num">1</div>
+    <div>
+      <h3>Create your DROP account</h3>
+      <p>Go to the state's official site and sign up. They'll verify you're a California resident.</p>
+      <a class="btn btn-primary" href="https://privacy.ca.gov/drop/" target="_blank" rel="noopener">Open privacy.ca.gov/drop ↗</a>
+    </div>
+  </div>
+
+  <div class="drop-step">
+    <div class="drop-num">2</div>
+    <div>
+      <h3>Submit your deletion request</h3>
+      <p>Once verified, submit the deletion request. That single request goes to every registered data
+         broker in California — no need to contact them one by one.</p>
+    </div>
+  </div>
+
+  <div class="drop-step">
+    <div class="drop-num">3</div>
+    <div>
+      <h3>Add ID Delete as your authorized agent</h3>
+      <p>In your DROP account, you can name an authorized agent to help manage requests. Use:</p>
+      <div class="copy-box"><span>ID Delete &lt;hello@iddelete.com&gt;</span>
+        <button class="btn btn-ghost" style="padding:5px 10px;font-size:.8rem"
+          onclick="navigator.clipboard.writeText('ID Delete <hello@iddelete.com>');this.textContent='Copied ✓'">Copy</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="drop-step">
+    <div class="drop-num">4</div>
+    <div>
+      <h3>We take it from here</h3>
+      <p>DROP covers brokers registered in California. ID Delete keeps working the rest: people-search
+         sites that haven't registered, re-listings, and brokers outside DROP's reach. Your dashboard
+         shows all of it in one place.</p>
+      <a class="btn btn-ghost" href="dashboard.html">Back to dashboard →</a>
+    </div>
+  </div>
+
+  <div class="alert warn" style="margin-top:10px"><div>
+    <strong>Heads up on timing.</strong> Brokers aren't required to start processing DROP requests until
+    August 1, 2026, and then have up to 45 days to act. Submitting now puts you at the front of the line.
+  </div></div>
+</div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

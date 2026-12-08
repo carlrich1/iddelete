@@ -69,6 +69,21 @@
       <strong>Your scan is ready!</strong>&nbsp; We found exposures on <span id="welcome-count"></span> data brokers. Removal requests are already going out.
     </div>
 
+    <div id="agent-banner" class="alert warn" style="display:none;align-items:center;gap:14px;">
+      <div style="flex:1">
+        <strong>One step before we can file removals for you.</strong>
+        Authorize ID Delete as your agent so we can legally demand deletions from data brokers on your behalf. Takes one click, revocable anytime in Settings.
+      </div>
+      <button id="agent-authorize-btn" class="btn btn-primary" style="white-space:nowrap">Authorize ID Delete</button>
+    </div>
+
+    <div id="drop-banner" class="alert info" style="display:none;align-items:center;gap:14px;">
+      <div style="flex:1">
+        <strong>California resident?</strong> The state's new DROP system forces 600+ registered data brokers to delete your info with a single request — and starting August 1, 2026 they're fined for ignoring it. We'll walk you through it in 10 minutes.
+      </div>
+      <a href="drop-guide.html" class="btn btn-primary" style="white-space:nowrap">Set up DROP →</a>
+    </div>
+
     <div class="stats">
       <div class="stat"><div class="label">Brokers scanned</div><div class="val" id="statScanned">200+</div><div class="delta">Last scan: today</div></div>
       <div class="stat"><div class="label">Records found</div><div class="val" id="statFound">—</div><div class="delta">on data broker sites</div></div>
@@ -207,6 +222,27 @@
       });
       highlight();
     }
+  }
+
+  // Agent authorization banner
+  if (!u.agent_authorized_at) {
+    const ab = document.getElementById('agent-banner');
+    ab.style.display = 'flex';
+    document.getElementById('agent-authorize-btn').addEventListener('click', async (e) => {
+      e.target.disabled = true; e.target.textContent = 'Authorizing…';
+      try {
+        await fetch('/api/agent/authorize', { method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/json' } });
+        ab.className = 'alert success';
+        ab.innerHTML = '<div><strong>You\'re all set.</strong> ID Delete is now your authorized agent — removal requests go out under your authorization.</div>';
+      } catch (_) { e.target.disabled = false; e.target.textContent = 'Authorize ID Delete'; }
+    });
+  }
+
+  // California DROP banner
+  const st = (u.state || '').trim().toLowerCase();
+  if (st === 'ca' || st === 'california' || st === 'calif') {
+    document.getElementById('drop-banner').style.display = 'flex';
   }
 
   // Latest exposures (top 6 by status: found first)

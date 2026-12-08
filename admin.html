@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Removal Queue — ID Delete Ops</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+<style>
+  .ops-wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 80px; }
+  .ops-stats { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0 22px; }
+  .ops-stat { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 16px; font-size: .9rem; }
+  .ops-stat strong { display: block; font-size: 1.3rem; }
+  .cust-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; margin-bottom: 22px; overflow: hidden; }
+  .cust-head { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 14px 18px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
+  .cust-head strong { font-size: 1.05rem; }
+  .cust-head .muted { color: #64748b; font-size: .85rem; }
+  .agent-yes { color: #15803d; font-size: .8rem; font-weight: 600; }
+  .agent-no  { color: #b45309; font-size: .8rem; font-weight: 600; }
+  .item { padding: 14px 18px; border-bottom: 1px solid #f1f5f9; }
+  .item:last-child { border-bottom: none; }
+  .item-top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 6px; }
+  .method-chip { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+                 padding: 3px 8px; border-radius: 999px; }
+  .method-email { background: #ede9fe; color: #5b21b6; }
+  .method-form  { background: #e0f2fe; color: #075985; }
+  .method-manual{ background: #f1f5f9; color: #475569; }
+  .mock-chip { background: #fef9c3; color: #854d0e; font-size: .72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; }
+  .item-notes { color: #64748b; font-size: .82rem; margin: 4px 0 8px; }
+  .item-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .item-actions .btn { padding: 7px 13px; font-size: .82rem; }
+  .verify-hint { color: #b45309; font-size: .75rem; }
+  .copy-flash { color: #15803d; font-size: .8rem; }
+  #liveBanner.alert { margin-bottom: 20px; }
+</style>
+</head>
+<body style="background:#f1f5f9">
+
+<div class="ops-wrap">
+  <a class="logo" href="dashboard.html" style="font-weight:800;font-size:1.2rem;color:#0f172a;text-decoration:none">ID Delete <span style="color:#4f46e5">Ops</span></a>
+  <h1 style="margin:14px 0 4px">Removal queue</h1>
+  <p class="muted" style="color:#64748b;margin-top:0">Every pending opt-out, pre-filled and ready to fire. Work top to bottom.</p>
+
+  <div id="liveBanner"></div>
+  <div class="ops-stats" id="stats"></div>
+  <div id="queue"><p style="color:#64748b">Loading…</p></div>
+</div>
+
+<script src="js/app.js"></script>
+<script src="js/api.js"></script>
+<script>
+(async () => {
+  await window.eyBackend.ready;
+
+  async function api(path, opts = {}) {
+    const r = await fetch(path, { credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, ...opts });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(d.error || `http_${r.status}`); e.status = r.status; throw e; }
+    return d;
+  }
+
+  let data;
+  try {
+    data = await api('/api/admin/queue');
+  } catch (e) {
+    if (e.status === 401) { location.href = 'login.html'; return; }
+    document.getElementById('queue').innerHTML =
+      '<div class="alert warn"><div><strong>Not authorized.</strong> Your account isn\'t in EY_ADMIN_EMAILS.</div></div>';
+    return;
+  }
+
+  document.getElementById('liveBanner').innerHTML = data.liveRequests
+    ? '<div class="alert success"><div><strong>LIVE MODE.</strong> "Send demand" emails real brokers.</div></div>'
+    : '<div class="alert info"><div><strong>Dry-run mode.</strong> "Send demand" only logs — set <code>EY_LIVE_REQUESTS=1</code> in Railway to go live.</div></div>';
+
+  document.getElementById('stats').innerHTML = `
+    <div class="ops-stat"><strong>${data.totals.customers}</strong>customers in queue</div>
+    <div class="ops-stat"><strong>${data.totals.pending}</strong>pending opt-outs</div>
+    <div class="ops-stat"><strong>${data.totals.inProgress}</strong>awaiting broker</div>`;
+
+  const esc = s => (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const statusLabel = { found: 'Queued', manual: 'Needs operator', req: 'Awaiting broker' };
+  const statusClass = { found: 'found', manual: 'found', req: 'req' };
+
+  function mailtoLink(item) {
+    return `mailto:${item.optOutEmail}?subject=${encodeURIComponent(item.emailSubject)}&body=${encodeURIComponent(item.emailBody)}`;
+  }
+
+  function render() {
+    if (!data.users.length) {
+      document.getElementById('queue').innerHTML =
+        '<div class="alert success"><div><strong>Queue clear.</strong> Nothing pending.</div></div>';
+      return;
+    }
+    document.getElementById('queue').innerHTML = data.users.map(u => `
+      <div class="cust-card">
+        <div class="cust-head">
+          <strong>${esc(u.name || u.email)}</strong>
+          <span class="muted">${esc(u.email)}${u.city ? ' · ' + esc(u.city) + ', ' + esc(u.state) : ''}${u.phone ? ' · ' + esc(u.phone) : ''}</span>
+          <span class="${u.agentAuthorized ? 'agent-yes' : 'agent-no'}">${u.agentAuthorized ? '✓ Agent authorized' : '⚠ No agent authorization yet'}</span>
+          <button class="btn btn-ghost" style="margin-left:auto;padding:5px 10px;font-size:.78rem"
+            onclick="copyInfo(this, ${u.userId})">Copy customer info</button>
+        </div>
+        ${u.items.map(it => `
+          <div class="item" id="exp-${it.exposureId}">
+            <div class="item-top">
+              <strong>${esc(it.broker)}</strong>
+              <span class="pill ${statusClass[it.status] || ''}">${statusLabel[it.status] || it.status}</span>
+              <span class="method-chip method-${it.method}">${it.method}</span>
+              ${it.isMock ? '<span class="mock-chip">mock data</span>' : ''}
+              ${!it.verified && it.optOutUrl ? '<span class="verify-hint">verify link before first use</span>' : ''}
+              ${it.attempts ? `<span class="muted" style="color:#64748b;font-size:.78rem">${it.attempts} attempt(s)</span>` : ''}
+            </div>
+            ${it.notes ? `<div class="item-notes">${esc(it.notes)}</div>` : ''}
+            <div class="item-actions">
+              ${it.searchUrl ? `<a class="btn btn-ghost" target="_blank" rel="noopener" href="${esc(it.searchUrl)}">Verify listing ↗</a>` : ''}
+              ${it.profileUrl ? `<a class="btn btn-ghost" target="_blank" rel="noopener" href="${esc(it.profileUrl)}">Profile ↗</a>` : ''}
+              ${it.optOutUrl ? `<a class="btn btn-primary" target="_blank" rel="noopener" href="${esc(it.optOutUrl)}">Opt-out form ↗</a>` : ''}
+              ${it.optOutEmail ? `<a class="btn btn-primary" href="${mailtoLink(it)}">Email demand (prefilled)</a>` : ''}
+              ${it.optOutEmail ? `<button class="btn btn-ghost" onclick="sendDemand(this, ${it.exposureId})">Send via system</button>` : ''}
+              ${it.status !== 'req' ? `<button class="btn btn-ghost" onclick="mark(this, ${it.exposureId}, 'req')">Mark submitted</button>` : ''}
+              <button class="btn btn-ghost" style="color:#15803d" onclick="mark(this, ${it.exposureId}, 'gone')">Mark removed ✓</button>
+              <button class="btn btn-ghost" style="color:#b91c1c" onclick="mark(this, ${it.exposureId}, 'failed')">Mark failed</button>
+            </div>
+          </div>`).join('')}
+      </div>`).join('');
+  }
+
+  window.copyInfo = (btn, userId) => {
+    const u = data.users.find(x => x.userId === userId);
+    const txt = [`Name: ${u.name || ''}`, `Email: ${u.email}`, u.phone && `Phone: ${u.phone}`,
+      u.dob && `DOB: ${u.dob}`, (u.city || u.state) && `Location: ${u.city || ''}, ${u.state || ''}`]
+      .filter(Boolean).join('\n');
+    navigator.clipboard.writeText(txt).then(() => {
+      btn.textContent = 'Copied ✓'; setTimeout(() => btn.textContent = 'Copy customer info', 1500);
+    });
+  };
+
+  window.sendDemand = async (btn, id) => {
+    btn.disabled = true; btn.textContent = 'Sending…';
+    try {
+      const r = await api(`/api/admin/exposures/${id}/email`, { method: 'POST' });
+      btn.textContent = r.status === 'submitted' ? 'Sent ✓' : (r.status === 'dry_run' ? 'Dry-run logged' : 'Failed');
+    } catch (e) { btn.textContent = 'Error'; }
+  };
+
+  window.mark = async (btn, id, status) => {
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/exposures/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+      const el = document.getElementById(`exp-${id}`);
+      if (status === 'gone' || status === 'failed') { el.style.opacity = .45; }
+      btn.textContent = 'Done ✓';
+    } catch (e) { btn.textContent = 'Error'; btn.disabled = false; }
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>
