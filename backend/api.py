@@ -19,7 +19,9 @@ _FRONTEND_STATUS = {
     "found":  "found",
     "req":    "req",
     "gone":   "gone",
-    "manual": "req",
+    # "manual" = waiting in the operator queue; nothing has been sent yet,
+    # so the customer sees it as still listed / queued, not "in progress".
+    "manual": "found",
 }
 
 
@@ -34,6 +36,9 @@ def _exposure_to_dict(row) -> dict:
         "status": _FRONTEND_STATUS.get(row["status"], row["status"]),
         "requestedAt": _ts(row["requested_at"]),
         "removedAt": _ts(row["removed_at"]),
+        "kind": row["kind"],
+        "title": row["title"],
+        "snippet": row["snippet"],
     }
 
 
@@ -79,11 +84,53 @@ def delete_account():
 @login_required
 def list_exposures():
     db = get_db()
+    # Confirmed listings only: candidates awaiting review, dismissed
+    # candidates and blanket requests are not "exposures we found".
     rows = db.execute(
-        "SELECT * FROM exposures WHERE user_id = ? ORDER BY status, broker_name",
+        "SELECT * FROM exposures WHERE user_id = ? AND kind = 'listing' "
+        "AND status IN ('found','manual','req','gone') ORDER BY status, broker_name",
         (g.user["id"],),
     ).fetchall()
-    return jsonify(exposures=[_exposure_to_dict(r) for r in rows], summary=_summary(rows))
+    cands = db.execute(
+        "SELECT * FROM exposures WHERE user_id = ? AND kind = 'listing' "
+        "AND status = 'candidate' ORDER BY match_confidence DESC, broker_name",
+        (g.user["id"],),
+    ).fetchall()
+    from .scanners import detection_mode
+    return jsonify(exposures=[_exposure_to_dict(r) for r in rows],
+                   candidates=[_exposure_to_dict(r) for r in cands],
+                   summary=_summary(rows), detection=detection_mode())
+
+
+@bp.post("/exposures/<int:exposure_id>/review")
+@login_required
+def review_candidate(exposure_id: int):
+    """Customer answers "Is this you?" for one candidate listing."""
+    data = request.get_json(silent=True) or {}
+    is_me = bool(data.get("isMe"))
+    db = get_db()
+    cur = db.execute(
+        "UPDATE exposures SET status = ?, last_checked_at = ? "
+        "WHERE id = ? AND user_id = ? AND status = 'candidate'",
+        ("found" if is_me else "dismissed", now(), exposure_id, g.user["id"]),
+    )
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify(error="not_found"), 404
+    return jsonify(ok=True, status="found" if is_me else "dismissed")
+
+
+@bp.post("/candidates/dismiss-all")
+@login_required
+def dismiss_all_candidates():
+    db = get_db()
+    cur = db.execute(
+        "UPDATE exposures SET status = 'dismissed', last_checked_at = ? "
+        "WHERE user_id = ? AND status = 'candidate'",
+        (now(), g.user["id"]),
+    )
+    db.commit()
+    return jsonify(ok=True, dismissed=cur.rowcount)
 
 
 def _summary(rows):
@@ -142,8 +189,10 @@ def authorize_agent():
     db = get_db()
     db.execute("UPDATE users SET agent_authorized_at = ?, updated_at = ? WHERE id = ?",
                (now(), now(), g.user["id"]))
+    from .removal_engine import ensure_blanket_requests
+    queued = ensure_blanket_requests(db, g.user["id"])
     db.commit()
-    return jsonify(ok=True, authorizedAt=now())
+    return jsonify(ok=True, authorizedAt=now(), requestsQueued=queued)
 
 
 @bp.delete("/agent/authorize")

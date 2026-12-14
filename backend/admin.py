@@ -89,6 +89,7 @@ def queue():
             "broker": r["broker_name"],
             "brokerSlug": normalize_slug(r["broker_slug"]),
             "isMock": r["broker_slug"].startswith("mock-"),
+            "kind": r["kind"],
             "status": r["status"],
             "profileUrl": r["profile_url"],
             "exposed": json.loads(r["exposed_fields"] or "[]"),

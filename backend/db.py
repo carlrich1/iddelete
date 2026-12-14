@@ -129,6 +129,15 @@ MIGRATIONS: list[tuple[int, str]] = [
         ALTER TABLE users ADD COLUMN agent_authorized_at REAL;
         ALTER TABLE removal_requests ADD COLUMN method TEXT;
     """),
+    (4, """
+        -- kind: 'listing' = a specific page found by a scan;
+        --       'blanket' = a deletion request sent without a located listing.
+        -- title/snippet: what the search result showed, for the customer's
+        -- "Is this you?" review of candidate listings.
+        ALTER TABLE exposures ADD COLUMN kind TEXT NOT NULL DEFAULT 'listing';
+        ALTER TABLE exposures ADD COLUMN title TEXT;
+        ALTER TABLE exposures ADD COLUMN snippet TEXT;
+    """),
 ]
 
 

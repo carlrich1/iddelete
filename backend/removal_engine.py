@@ -21,7 +21,7 @@ import logging
 import os
 import time
 
-from .brokers import broker_info, normalize_slug
+from .brokers import BROKER_DIRECTORY, broker_info, normalize_slug
 from .db import standalone_connection, now
 
 log = logging.getLogger(__name__)
@@ -67,6 +67,8 @@ def build_optout_email(user: dict, exposure: dict, info: dict) -> tuple[str, str
     ]
     if location:
         lines.append(f"  Location:  {location}")
+    if user.get("email"):
+        lines.append(f"  Email:     {user['email']}")
     if profile_url:
         lines.append(f"  Listing:   {profile_url}")
     lines += [
@@ -169,6 +171,58 @@ def send_optout_email(exposure_id: int, *, conn=None, force_live: bool = False) 
             ctx.__exit__(None, None, None)
 
 
+def blanket_channels() -> list[tuple[str, dict]]:
+    """One (slug, info) per distinct opt-out channel in the directory.
+
+    Several brands share one channel (the PeopleConnect sites, the
+    BeenVerified network), so a request to one covers the group — we file
+    one request per channel instead of one per brand.
+    """
+    seen, out = set(), []
+    for slug, info in BROKER_DIRECTORY.items():
+        if slug.endswith("-alt"):
+            continue
+        key = (info.get("opt_out_email") or info.get("opt_out_url") or "").lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append((slug, info))
+    return out
+
+
+def ensure_blanket_requests(conn, user_id: int) -> int:
+    """Queue a deletion request with every broker channel for this customer.
+
+    A deletion demand does not require proof of a listing, so authorized
+    customers get one filed everywhere — including database-only brokers
+    that a scan can never see. Idempotent: one ``kind='blanket'`` row per
+    (user, broker). Does nothing unless the customer authorized us as agent.
+    Caller commits.
+    """
+    user = conn.execute(
+        "SELECT agent_authorized_at FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    if user is None or not user["agent_authorized_at"]:
+        return 0
+    have = {r[0] for r in conn.execute(
+        "SELECT broker_slug FROM exposures WHERE user_id = ? AND kind = 'blanket'",
+        (user_id,))}
+    made = 0
+    for slug, info in blanket_channels():
+        if slug in have:
+            continue
+        conn.execute(
+            "INSERT INTO exposures(user_id, broker_slug, broker_name, profile_url, "
+            "exposed_fields, match_confidence, status, last_checked_at, created_at, kind) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (user_id, slug, info["name"], None, "[]", 0.0, "found", now(), now(), "blanket"),
+        )
+        made += 1
+    if made:
+        log.info("ensure_blanket_requests: %d requests queued for user %d", made, user_id)
+    return made
+
+
 def process_email_optouts(batch: int = 25) -> int:
     """Scheduled job: auto-send email opt-outs for eligible exposures.
 
@@ -178,17 +232,28 @@ def process_email_optouts(batch: int = 25) -> int:
     """
     sent = 0
     with standalone_connection() as conn:
+        # Skip anything already emailed. While live sending is off, also skip
+        # anything already dry-run, so a dry-run is recorded once instead of
+        # every time this job fires; once live sending is switched on, those
+        # dry-runs no longer block the real send.
         rows = conn.execute(
-            "SELECT e.id, e.broker_slug FROM exposures e "
+            "SELECT e.id, e.broker_slug, e.kind FROM exposures e "
             "JOIN users u ON u.id = e.user_id "
             "WHERE e.status IN ('found','manual') "
             "AND u.agent_authorized_at IS NOT NULL "
-            "AND e.broker_slug NOT LIKE 'mock-%' LIMIT ?",
-            (batch,),
+            "AND e.broker_slug NOT LIKE 'mock-%' "
+            "AND NOT EXISTS (SELECT 1 FROM removal_requests r WHERE r.exposure_id = e.id "
+            "                AND (r.method = 'email' OR (? = 0 AND r.method = 'email_dryrun'))) "
+            "LIMIT ?",
+            (1 if live_requests_enabled() else 0, batch),
         ).fetchall()
         for r in rows:
             info = broker_info(r["broker_slug"])
-            if not info or info.get("method") != "email" or not info.get("opt_out_email"):
+            if not info or not info.get("opt_out_email"):
+                continue
+            # A located listing on a form-only broker needs the form (operator
+            # queue). Blanket requests go by email wherever an address exists.
+            if r["kind"] != "blanket" and info.get("method") != "email":
                 continue
             result = send_optout_email(r["id"], conn=conn)
             if result["status"] == "submitted":
