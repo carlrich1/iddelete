@@ -58,7 +58,7 @@
 
   <main class="app-main">
     <div class="topbar">
-      <div><h1 class="mt-0">Exposure scan</h1><p>Every broker we found you on, plus what they're exposing.</p></div>
+      <div><h1 class="mt-0">Exposure scan</h1><p>Every listing we found for you, plus what it exposes.</p></div>
       <button class="btn btn-primary" id="rescan">Re-scan now</button>
     </div>
 
@@ -69,6 +69,17 @@
       <div class="stat"><div class="label">Still listed</div><div class="val" id="sFound">—</div></div>
       <div class="stat"><div class="label">Removal in progress</div><div class="val" id="sReq">—</div></div>
       <div class="stat"><div class="label">Removed</div><div class="val" id="sGone">—</div><div class="delta good">we'll keep watching</div></div>
+    </div>
+
+    <div class="table-card" id="review-card" style="display:none;margin-bottom:24px">
+      <div class="table-head">
+        <div>
+          <h2 style="margin:0">Is this you? <span class="muted" id="review-count" style="font-weight:500"></span></h2>
+          <p class="muted" style="margin:6px 0 0 0;font-size:.92rem">These pages carry your name, but we can't tell from the outside whether they're you or someone who shares it. Open each one and tell us &mdash; we only request removal of the ones you confirm.</p>
+        </div>
+        <button class="btn btn-ghost" id="dismiss-all">None of these are me</button>
+      </div>
+      <div id="review-rows"></div>
     </div>
 
     <div class="table-card">
@@ -92,7 +103,7 @@
 </div>
 
 <script src="js/app.js"></script>
-<script src="js/api.js"></script>
+<script src="js/api.js?v=2"></script>
 <script>
 (async () => {
   await window.eyBackend.ready;
@@ -101,7 +112,56 @@
   document.getElementById('userName').textContent = u.name || u.email;
   document.getElementById('userEmail').textContent = u.email;
 
-  let scan = await window.eyBackend.getScan();
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '#';
+
+  const full = await window.eyBackend.getScanFull();
+  let scan = full.exposures;
+  let candidates = full.candidates;
+
+  // ----- "Is this you?" review -----
+  function renderReview() {
+    const card = document.getElementById('review-card');
+    if (!candidates.length) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    document.getElementById('review-count').textContent = `(${candidates.length} to review)`;
+    document.getElementById('review-rows').innerHTML = candidates.map(c => `
+      <div class="review-item" data-id="${c.id}" style="display:flex;gap:16px;align-items:flex-start;justify-content:space-between;padding:16px 20px;border-top:1px solid var(--line);flex-wrap:wrap">
+        <div style="flex:1;min-width:240px">
+          <div><strong>${esc(c.broker)}</strong></div>
+          <div style="margin:4px 0">${esc(c.title || 'Listing page')}</div>
+          ${c.snippet ? `<div class="muted" style="font-size:.9rem">${esc(c.snippet)}</div>` : ''}
+          <a href="${esc(safeUrl(c.profileUrl))}" target="_blank" rel="noopener noreferrer" style="font-size:.9rem">Open the page to check &rarr;</a>
+        </div>
+        <div style="display:flex;gap:8px;flex-shrink:0">
+          <button class="btn btn-primary" data-act="yes">Yes, that's me</button>
+          <button class="btn btn-ghost" data-act="no">Not me</button>
+        </div>
+      </div>`).join('');
+  }
+  document.getElementById('review-rows').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const item = btn.closest('.review-item');
+    const id = Number(item.dataset.id);
+    item.querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+      await window.eyBackend.reviewCandidate(id, btn.dataset.act === 'yes');
+      if (btn.dataset.act === 'yes') { location.reload(); return; }
+      candidates = candidates.filter(c => c.id !== id);
+      renderReview();
+    } catch (_) {
+      item.querySelectorAll('button').forEach(b => b.disabled = false);
+    }
+  });
+  document.getElementById('dismiss-all').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { await window.eyBackend.dismissAllCandidates(); candidates = []; renderReview(); }
+    catch (_) { e.target.disabled = false; }
+  });
+  renderReview();
+
   document.getElementById('sTotal').textContent = scan.length;
   document.getElementById('sFound').textContent = scan.filter(s => s.status === 'found').length;
   document.getElementById('sReq').textContent   = scan.filter(s => s.status === 'req').length;
@@ -112,8 +172,8 @@
     const list = filter === 'all' ? scan : scan.filter(s => s.status === filter);
     document.getElementById('rows').innerHTML = list.map(s => `
       <tr>
-        <td><strong>${s.broker}</strong></td>
-        <td class="muted">${s.exposed.join(', ') || '—'}</td>
+        <td><strong>${esc(s.broker)}</strong>${s.profileUrl && /^https?:/i.test(s.profileUrl) ? ` <a href="${esc(s.profileUrl)}" target="_blank" rel="noopener noreferrer" class="muted" style="font-size:.85rem">view</a>` : ''}</td>
+        <td class="muted">${esc(s.exposed.join(', ')) || '—'}</td>
         <td><span class="pill ${s.status}">${pillLabel[s.status]}</span></td>
         <td class="muted">${s.removedAt || s.requestedAt || 'Just scanned'}</td>
       </tr>

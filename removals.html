@@ -58,7 +58,7 @@
 
   <main class="app-main">
     <div class="topbar">
-      <div><h1 class="mt-0">Removal tracking</h1><p>Every request we've filed on your behalf, and what each broker has said back.</p></div>
+      <div><h1 class="mt-0">Removal tracking</h1><p>Every deletion request on your behalf &mdash; for listings you confirmed, and for brokers whose databases can't be seen from outside.</p></div>
     </div>
 
     <div class="table-card">
@@ -76,7 +76,7 @@
 </div>
 
 <script src="js/app.js"></script>
-<script src="js/api.js"></script>
+<script src="js/api.js?v=2"></script>
 <script>
 (async () => {
   await window.eyBackend.ready;
@@ -93,11 +93,11 @@
   });
   document.getElementById('rows').innerHTML = list.map(s => `
     <tr>
-      <td><strong>${s.broker}</strong></td>
+      <td><strong>${s.broker}</strong><div class="muted" style="font-size:.82rem">${s.kind === 'blanket' ? 'Deletion request — no listing needed' : 'Confirmed listing'}</div></td>
       <td><span class="pill ${s.status}">${pillLabel[s.status]}</span></td>
       <td class="muted">${s.requestedAt || '—'}</td>
       <td class="muted">${s.removedAt || '—'}</td>
-      <td class="muted">${s.status === 'gone' ? 'Confirmed by broker' : s.status === 'req' ? 'Awaiting confirmation' : 'Queueing — request will be sent within 24h'}</td>
+      <td class="muted">${s.status === 'gone' ? 'Confirmed removed' : s.status === 'req' ? 'Sent — awaiting the broker\'s confirmation' : 'Queued — not sent yet'}</td>
     </tr>
   `).join('');
 })();

@@ -111,6 +111,7 @@
               <span class="pill ${statusClass[it.status] || ''}">${statusLabel[it.status] || it.status}</span>
               <span class="method-chip method-${it.method}">${it.method}</span>
               ${it.isMock ? '<span class="mock-chip">mock data</span>' : ''}
+              ${it.kind === 'blanket' ? '<span class="mock-chip" style="background:#e0e7ff;color:#3730a3">blanket request — no listing to verify</span>' : ''}
               ${!it.verified && it.optOutUrl ? '<span class="verify-hint">verify link before first use</span>' : ''}
               ${it.attempts ? `<span class="muted" style="color:#64748b;font-size:.78rem">${it.attempts} attempt(s)</span>` : ''}
             </div>
