@@ -129,6 +129,25 @@
       return window.eyGetScan();
     },
 
+    // Full scan payload: confirmed exposures + "Is this you?" candidates.
+    async getScanFull() {
+      if (mode === 'api') {
+        const d = await api('/api/scan');
+        return { exposures: d.exposures || [], candidates: d.candidates || [] };
+      }
+      return { exposures: window.eyGetScan(), candidates: [] };
+    },
+
+    async reviewCandidate(id, isMe) {
+      return api(`/api/exposures/${id}/review`, {
+        method: 'POST', body: JSON.stringify({ isMe: !!isMe }),
+      });
+    },
+
+    async dismissAllCandidates() {
+      return api('/api/candidates/dismiss-all', { method: 'POST' });
+    },
+
     async runScan() {
       if (mode === 'api') {
         await api('/api/scan/run', { method: 'POST' });
