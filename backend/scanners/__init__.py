@@ -149,11 +149,20 @@ def run_full_scan(user_id: int) -> None:
                     else:
                         new_count += 1
                 except Exception:
+                    # Already on file. Refresh it, and promote a candidate to
+                    # "found" if this scan turned up hard evidence. A listing
+                    # the customer dismissed, or one already in the removal
+                    # flow, keeps its status.
                     conn.execute(
-                        "UPDATE exposures SET last_checked_at = ? "
-                        "WHERE user_id = ? AND broker_slug = ? "
+                        "UPDATE exposures SET last_checked_at = ?, title = ?, snippet = ?, "
+                        "exposed_fields = CASE WHEN status = 'candidate' THEN ? ELSE exposed_fields END, "
+                        "match_confidence = CASE WHEN status = 'candidate' THEN ? ELSE match_confidence END, "
+                        "status = CASE WHEN status = 'candidate' AND ? = 'found' THEN 'found' ELSE status END "
+                        "WHERE user_id = ? AND broker_slug = ? AND kind = 'listing' "
                         "AND COALESCE(profile_url,'') = COALESCE(?,'')",
-                        (now(), user_id, scanner.slug, m.get("profile_url")),
+                        (now(), m.get("title"), m.get("snippet"), exposed_json,
+                         m.get("match_confidence", 0.9), status,
+                         user_id, scanner.slug, m.get("profile_url")),
                     )
             clean_slugs.append(scanner.slug)
             time.sleep(scanner.rate_limit_seconds)
