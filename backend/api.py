@@ -170,8 +170,9 @@ def health():
     db = get_db()
     n_users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     n_exposures = db.execute("SELECT COUNT(*) FROM exposures").fetchone()[0]
+    from .scanners import detection_mode
     return jsonify(ok=True, users=n_users, exposures=n_exposures,
-                   scanners=len(list_scanners()))
+                   scanners=len(list_scanners()), detection=detection_mode())
 
 # ----- Public client config ------------------------------------------------
 
