@@ -1,17 +1,21 @@
 {% extends "base.html" %}
-{% block subject %}Your first scan found {{ found_count }} exposure{{ 's' if found_count != 1 else '' }}{% endblock %}
+{% block subject %}Your scan is ready{% if candidate_count %} — {{ candidate_count }} possible match{{ 'es' if candidate_count != 1 else '' }} to review{% endif %}{% endblock %}
 {% block content %}
 <h1 style="margin:0 0 16px 0;font-size:22px;font-weight:700;color:#1a1d2e;">Scan complete</h1>
 <p style="margin:0 0 16px 0;font-size:16px;line-height:1.6;color:#374151;">
-  We checked {{ brokers_scanned }} data brokers and found you on <strong>{{ found_count }}</strong> of them.
+  We searched {{ brokers_scanned }} people-search sites for you. Confirmed listings: <strong>{{ found_count }}</strong>.
 </p>
-{% if found_count %}
+{% if candidate_count %}
 <p style="margin:0 0 24px 0;font-size:16px;line-height:1.6;color:#374151;">
-  We've already queued removal requests for each one. You don't need to do anything &mdash; we'll email you again as each removal is confirmed.
+  <strong>{{ candidate_count }}</strong> more page{{ 's' if candidate_count != 1 else '' }} carry your name, but we can't tell from the outside whether they are you. Please open your report and answer &ldquo;Is this you?&rdquo; for each one &mdash; we only request removal of the ones you confirm.
+</p>
+{% elif found_count %}
+<p style="margin:0 0 24px 0;font-size:16px;line-height:1.6;color:#374151;">
+  Removal requests for each confirmed listing are queued. We'll email you as each removal is confirmed.
 </p>
 {% else %}
 <p style="margin:0 0 24px 0;font-size:16px;line-height:1.6;color:#374151;">
-  Clean slate! We'll keep watching every month and let you know if anything changes.
+  We found no public listings this time. We'll check again every month.
 </p>
 {% endif %}
 <p style="margin:0 0 32px 0;">

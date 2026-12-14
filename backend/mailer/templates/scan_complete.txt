@@ -1,14 +1,19 @@
 Scan complete
 
-We checked {{ brokers_scanned }} data brokers and found you on
-{{ found_count }} of them.
+We searched {{ brokers_scanned }} people-search sites for you.
 
-{% if found_count -%}
-We've already queued removal requests for each one. You don't need to
-do anything -- we'll email you again as each removal is confirmed.
+Confirmed listings: {{ found_count }}
+{% if candidate_count -%}
+Possible matches that need your review: {{ candidate_count }}
+
+Some pages carry your name but we can't tell from the outside whether
+they are you. Please open your report and answer "Is this you?" for
+each one -- we only request removal of the ones you confirm.
+{%- elif found_count -%}
+Removal requests for each confirmed listing are queued. We'll email you
+as each removal is confirmed.
 {%- else -%}
-Clean slate! We'll keep watching every month and let you know if
-anything changes.
+We found no public listings this time. We'll check again every month.
 {%- endif %}
 
 View results: {{ dashboard_url }}
