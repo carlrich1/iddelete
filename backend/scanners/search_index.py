@@ -44,7 +44,7 @@ API_URL = "https://api.search.brave.com/res/v1/web/search"
 API_KEY_ENV = "BRAVE_SEARCH_API_KEY"
 TIMEOUT_SECONDS = 15
 RESULTS_PER_QUERY = 10
-MAX_MATCHES_PER_SITE = 2
+MAX_MATCHES_PER_SITE = 3
 
 # (directory slug, domain that hosts public profile pages)
 # Slugs MUST be keys of brokers.BROKER_DIRECTORY so the removal engine and
@@ -203,30 +203,42 @@ def _other_state_in_url(url: str, abbr: str, full: str) -> bool:
     return False
 
 
+def _clean(text: str, limit: int) -> str:
+    text = re.sub(r"<[^>]+>", "", text or "")
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
 def evaluate_result(result: dict, *, first: str, last: str, city: str,
                     state: str, domain: str, middle: str = "",
                     street: str = "", phone: str = "") -> dict | None:
-    """Decide whether one search result is this person's listing.
+    """Decide what one search result is, for this customer.
 
-    Deliberately strict — a wrong "we found you" is worse than a miss:
+    Three outcomes:
 
-    * the page's own title or URL (not just the snippet) must carry the
-      first AND last name;
-    * when we know the customer's city, the title or URL must carry it too,
-      and the URL must not point at a different state;
-    * address / reunion / phone-lookup pages are rejected unless the page is
-      for the customer's own street address.
+    * ``status="found"``     – corroborated: the page is for the customer's own
+      street address, or carries their name + city plus their street, phone
+      or middle name. Goes straight into the removal flow.
+    * ``status="candidate"`` – plausibly them (their name is in the page's own
+      title/URL, nothing contradicts their state) but not provable from a
+      search snippet. Shown to the customer as "Is this you?".
+    * ``None``               – not a person page, someone else's address,
+      a different state, or the name is only in the snippet.
 
-    Returns a match dict (BaseScanner shape) or None.
+    A wrong "we found you" is worse than a question, so only hard evidence
+    yields ``found``.
     """
     url = result.get("url") or ""
-    if not url or not _host_matches(url, domain):
+    if not url.startswith("https://") and not url.startswith("http://"):
+        return None
+    if not _host_matches(url, domain):
         return None
     title = result.get("title") or ""
     desc = result.get("description") or ""
     head = _norm(f"{title} {url}")
     hay = _norm(f"{title} {url} {desc}")
     path = urlparse(url).path
+    shown = {"title": _clean(title, 160), "snippet": _clean(desc, 300)}
 
     abbr, full = state_forms(state)
     city_n = _norm(city).strip()
@@ -240,7 +252,7 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
         if f" {first} " in hay and f" {last} " in hay:
             fields.insert(0, "Full name")
         return {"profile_url": url, "exposed_fields": fields,
-                "match_confidence": 0.95}
+                "match_confidence": 0.95, "status": "found", **shown}
 
     if _NON_PROFILE_PATH.search(path):
         return None
@@ -249,19 +261,16 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
     if f" {first} " not in head or f" {last} " not in head:
         return None
 
-    # --- location -----------------------------------------------------------
+    # --- location: nothing may contradict the customer's state --------------
     if abbr and _other_state_in_url(url, abbr, full):
         return None
     city_head = bool(city_n) and f" {city_n} " in head
+    city_any = bool(city_n) and f" {city_n} " in hay
+    state_head = bool(abbr) and (f" {abbr} " in head or f" {full} " in head)
     state_any = bool(abbr) and (f" {abbr} " in hay or f" {full} " in hay)
-    if city_n:
-        if not city_head:
-            return None
-        if abbr and not state_any:
-            return None
-    elif abbr:
-        if not (f" {abbr} " in head or f" {full} " in head):
-            return None
+    has_location = bool(city_n or abbr)
+    if has_location and not (city_any or state_any):
+        return None
 
     # --- corroborating evidence --------------------------------------------
     digits = re.sub(r"\D", "", phone or "")
@@ -269,21 +278,24 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
     middle_hit = bool(middle) and (
         f" {first} {middle} {last} " in hay or f" {first} {middle[0]} {last} " in hay)
 
-    if not (city_n or abbr):
-        confidence = 0.5            # no location on file: name-only match
-    elif street_hit or phone_hit:
-        confidence = 0.97
-    elif middle_hit:
-        confidence = 0.9
-    elif city_n:
+    status = "candidate"
+    if city_head and (street_hit or phone_hit):
+        confidence, status = 0.97, "found"
+    elif city_head and middle_hit:
+        confidence, status = 0.9, "found"
+    elif city_head:
         confidence = 0.8
+    elif city_any:
+        confidence = 0.7
+    elif state_head:
+        confidence = 0.6
     else:
-        confidence = 0.6            # state-level only
+        confidence = 0.5
 
     fields = ["Full name"]
-    if city_n or abbr:
+    if city_any or state_any:
         fields.append("City / state")
-    if street_hit and "Home address" not in fields:
+    if street_hit:
         fields.append("Home address")
     if phone_hit:
         fields.append("Phone number")
@@ -293,7 +305,7 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
             fields.append(label)
 
     return {"profile_url": url, "exposed_fields": fields,
-            "match_confidence": confidence}
+            "match_confidence": confidence, "status": status, **shown}
 
 
 def pick_matches(results: list[dict], **who) -> list[dict]:

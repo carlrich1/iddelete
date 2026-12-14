@@ -115,6 +115,7 @@ def run_full_scan(user_id: int) -> None:
         conn.commit()
 
         new_count = 0
+        candidate_count = 0
         scan_started = now()
         clean_slugs: list[str] = []   # scanners that finished without error
         scanners = registered()
@@ -133,15 +134,20 @@ def run_full_scan(user_id: int) -> None:
 
             for m in matches:
                 exposed_json = json.dumps(m.get("exposed_fields", []))
+                status = m.get("status", "found")   # "found" or "candidate"
                 try:
                     conn.execute(
                         "INSERT INTO exposures(user_id, broker_slug, broker_name, profile_url, "
-                        "exposed_fields, match_confidence, status, last_checked_at, created_at) "
-                        "VALUES (?,?,?,?,?,?,?,?,?)",
+                        "exposed_fields, match_confidence, status, last_checked_at, created_at, "
+                        "kind, title, snippet) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                         (user_id, scanner.slug, scanner.name, m.get("profile_url"),
-                         exposed_json, m.get("match_confidence", 0.9), "found", now(), now()),
+                         exposed_json, m.get("match_confidence", 0.9), status, now(), now(),
+                         "listing", m.get("title"), m.get("snippet")),
                     )
-                    new_count += 1
+                    if status == "candidate":
+                        candidate_count += 1
+                    else:
+                        new_count += 1
                 except Exception:
                     conn.execute(
                         "UPDATE exposures SET last_checked_at = ? "
@@ -159,7 +165,8 @@ def run_full_scan(user_id: int) -> None:
             # errored this run are left untouched.
             marks = ",".join("?" * len(clean_slugs))
             conn.execute(
-                f"DELETE FROM exposures WHERE user_id = ? AND status IN ('found','manual') "
+                f"DELETE FROM exposures WHERE user_id = ? AND kind = 'listing' "
+                f"AND status IN ('found','manual','candidate') "
                 f"AND last_checked_at < ? AND broker_slug IN ({marks})",
                 (user_id, scan_started, *clean_slugs),
             )
@@ -170,15 +177,27 @@ def run_full_scan(user_id: int) -> None:
             (now(), len(scanners), new_count, "complete", scan_run_id),
         )
         conn.commit()
-        log.info("Scan for user %d complete: %d new exposures", user_id, new_count)
+        log.info("Scan for user %d complete: %d confirmed, %d candidates",
+                 user_id, new_count, candidate_count)
+
+        # Authorized customers also get a deletion request filed with every
+        # broker channel, whether or not a listing was located.
+        try:
+            from ..removal_engine import ensure_blanket_requests
+            ensure_blanket_requests(conn, user_id)
+            conn.commit()
+        except Exception:
+            log.exception("ensure_blanket_requests failed for user %d", user_id)
 
         try:
             from ..mailer import notify, site_url
             notify(
                 user_id=user_id, user_email=user["email"], kind="scan_complete",
-                short_body=f"Scan complete - found you on {new_count} site(s).",
+                short_body=(f"Scan complete - {new_count} confirmed listing(s), "
+                            f"{candidate_count} possible match(es) to review."),
                 template="scan_complete",
                 context={"brokers_scanned": len(scanners), "found_count": new_count,
+                         "candidate_count": candidate_count,
                          "dashboard_url": f"{site_url()}/dashboard.html"},
                 conn=conn,
             )
