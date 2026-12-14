@@ -138,6 +138,12 @@ def split_name(full_name: str) -> tuple[str, str]:
     return (parts[0].lower(), parts[-1].lower())
 
 
+def middle_name(full_name: str) -> str:
+    parts = [p for p in re.sub(r"[^A-Za-z' -]", " ", full_name or "").split() if p]
+    parts = [p for p in parts if p.lower().strip(".") not in {"jr", "sr", "ii", "iii", "iv"}]
+    return parts[1].lower() if len(parts) >= 3 else ""
+
+
 def state_forms(state: str) -> tuple[str, str]:
     """Return (abbr_lower, full_name_lower) for 'TX' or 'Texas'; ('','') if unknown."""
     s = (state or "").strip()
@@ -166,9 +172,50 @@ def _host_matches(url: str, domain: str) -> bool:
     return host == domain or host.endswith("." + domain)
 
 
+# URL shapes that are never one person's profile (reunion lists, phone or
+# property lookups). Address pages are handled separately by street match.
+_NON_PROFILE_PATH = re.compile(r"/(reunions?|phone|property|properties|blog|help|faq|opt-?out|directory)(/|$)", re.I)
+_ADDRESS_PATH = re.compile(r"/address(es)?/", re.I)
+
+
+def street_key(address: str) -> str:
+    """'2803 Cedar Lake, Richmond, Tx 77406' -> '2803 cedar lake'. '' if unusable."""
+    first = (address or "").split(",")[0]
+    key = _norm(first).strip()
+    parts = key.split()
+    if len(parts) < 2 or not parts[0].isdigit():
+        return ""
+    return key
+
+
+def _other_state_in_url(url: str, abbr: str, full: str) -> bool:
+    """True when the URL path names a US state that is not the customer's."""
+    path = _norm(urlparse(url).path)
+    for ab, name in STATE_NAMES.items():
+        ab = ab.lower()
+        if ab == abbr:
+            continue
+        if f" {name} " in path:
+            return True
+        # two-letter codes only count at the end of a path segment (…-OR, /ky/)
+        if re.search(rf"[-_/]{ab}(/|$|\?)", urlparse(url).path.lower()):
+            return True
+    return False
+
+
 def evaluate_result(result: dict, *, first: str, last: str, city: str,
-                    state: str, domain: str) -> dict | None:
+                    state: str, domain: str, middle: str = "",
+                    street: str = "", phone: str = "") -> dict | None:
     """Decide whether one search result is this person's listing.
+
+    Deliberately strict — a wrong "we found you" is worse than a miss:
+
+    * the page's own title or URL (not just the snippet) must carry the
+      first AND last name;
+    * when we know the customer's city, the title or URL must carry it too,
+      and the URL must not point at a different state;
+    * address / reunion / phone-lookup pages are rejected unless the page is
+      for the customer's own street address.
 
     Returns a match dict (BaseScanner shape) or None.
     """
@@ -177,40 +224,72 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
         return None
     title = result.get("title") or ""
     desc = result.get("description") or ""
-    hay = _norm(f"{title} {url} {desc}")
     head = _norm(f"{title} {url}")
+    hay = _norm(f"{title} {url} {desc}")
+    path = urlparse(url).path
 
-    # Name: both tokens must appear as whole words.
-    if f" {first} " not in hay or f" {last} " not in hay:
-        return None
-    name_in_head = f" {first} " in head and f" {last} " in head
-
-    # Location: required whenever the customer told us where they live.
     abbr, full = state_forms(state)
     city_n = _norm(city).strip()
-    city_hit = bool(city_n) and f" {city_n} " in hay
-    state_hit = bool(abbr) and (f" {abbr} " in hay or f" {full} " in hay)
-    has_location = bool(city_n or abbr)
-    if has_location and not (city_hit or state_hit):
+    street_hit = bool(street) and f" {street} " in hay
+
+    # --- the customer's own address page -----------------------------------
+    if _ADDRESS_PATH.search(path):
+        if not (street and f" {street} " in head):
+            return None
+        fields = ["Home address"]
+        if f" {first} " in hay and f" {last} " in hay:
+            fields.insert(0, "Full name")
+        return {"profile_url": url, "exposed_fields": fields,
+                "match_confidence": 0.95}
+
+    if _NON_PROFILE_PATH.search(path):
         return None
 
-    if city_hit and name_in_head:
-        confidence = 0.95
-    elif city_hit:
-        confidence = 0.85
-    elif state_hit and name_in_head:
-        confidence = 0.75
-    elif state_hit:
-        confidence = 0.65
-    else:  # customer gave no location; name-only match
-        confidence = 0.5
+    # --- name must be in the title or URL itself ---------------------------
+    if f" {first} " not in head or f" {last} " not in head:
+        return None
+
+    # --- location -----------------------------------------------------------
+    if abbr and _other_state_in_url(url, abbr, full):
+        return None
+    city_head = bool(city_n) and f" {city_n} " in head
+    state_any = bool(abbr) and (f" {abbr} " in hay or f" {full} " in hay)
+    if city_n:
+        if not city_head:
+            return None
+        if abbr and not state_any:
+            return None
+    elif abbr:
+        if not (f" {abbr} " in head or f" {full} " in head):
+            return None
+
+    # --- corroborating evidence --------------------------------------------
+    digits = re.sub(r"\D", "", phone or "")
+    phone_hit = len(digits) >= 10 and digits[-10:] in re.sub(r"\D", "", f"{title} {desc}")
+    middle_hit = bool(middle) and (
+        f" {first} {middle} {last} " in hay or f" {first} {middle[0]} {last} " in hay)
+
+    if not (city_n or abbr):
+        confidence = 0.5            # no location on file: name-only match
+    elif street_hit or phone_hit:
+        confidence = 0.97
+    elif middle_hit:
+        confidence = 0.9
+    elif city_n:
+        confidence = 0.8
+    else:
+        confidence = 0.6            # state-level only
 
     fields = ["Full name"]
-    if city_hit or state_hit:
+    if city_n or abbr:
         fields.append("City / state")
+    if street_hit and "Home address" not in fields:
+        fields.append("Home address")
+    if phone_hit:
+        fields.append("Phone number")
     low = f"{title} {desc}".lower()
     for label, needles in _FIELD_HINTS:
-        if any(n in low for n in needles):
+        if label not in fields and any(n in low for n in needles):
             fields.append(label)
 
     return {"profile_url": url, "exposed_fields": fields,
@@ -230,10 +309,7 @@ def pick_matches(results: list[dict], **who) -> list[dict]:
         seen.add(key)
         out.append(m)
     out.sort(key=lambda m: m["match_confidence"], reverse=True)
-    # Always keep the best match; keep extras only when they are city-level
-    # matches, so state-wide "people named X" index pages don't pad the report.
-    return [m for i, m in enumerate(out[:MAX_MATCHES_PER_SITE])
-            if i == 0 or m["match_confidence"] >= 0.85]
+    return out[:MAX_MATCHES_PER_SITE]
 
 
 # ---------------------------------------------------------------------------
@@ -277,15 +353,29 @@ class SearchIndexScanner(BaseScanner):
     manual_removal_only = True        # removals go via the removal engine/queue
 
     def search(self, identifiers: dict) -> list[dict]:
-        first, last = split_name(identifiers.get("name", ""))
+        name = identifiers.get("name", "")
+        first, last = split_name(name)
         if not first or not last:
             return []                 # can't search safely without a full name
         city = identifiers.get("city", "") or ""
         state = identifiers.get("state", "") or ""
-        query = build_query(first, last, city, state, self.domain)
-        results = brave_search(query)
-        return pick_matches(results, first=first, last=last, city=city,
-                            state=state, domain=self.domain)
+        street = street_key(identifiers.get("address", "") or "")
+        who = dict(first=first, last=last, city=city, state=state,
+                   domain=self.domain, middle=middle_name(name),
+                   street=street, phone=identifiers.get("phone", "") or "")
+
+        results = brave_search(build_query(first, last, city, state, self.domain))
+        if street:
+            # Second query: the customer's own street address on this site.
+            import time as _t
+            _t.sleep(self.rate_limit_seconds)
+            abbr, _ = state_forms(state)
+            q = f'"{street.title()}" {city} {abbr.upper()} site:{self.domain}'.replace("  ", " ")
+            try:
+                results = results + brave_search(q)
+            except ScannerError as e:
+                log.warning("[%s] address query failed: %s", self.slug, e)
+        return pick_matches(results, **who)
 
 
 def _make(slug: str, domain: str):

@@ -73,7 +73,22 @@ def _identifiers_for(user_row) -> dict:
         "city": user_row["city"] or "",
         "state": user_row["state"] or "",
         "dob": user_row["dob"] or "",
+        # First address on file (the profile stores it in prev_addresses).
+        "address": _first_address(user_row["prev_addresses"]),
     }
+
+
+def _first_address(raw) -> str:
+    if not raw:
+        return ""
+    raw = str(raw).strip()
+    if raw.startswith("["):
+        try:
+            items = json.loads(raw)
+            return str(items[0]) if items else ""
+        except Exception:
+            return ""
+    return raw.splitlines()[0] if raw else ""
 
 
 def run_full_scan(user_id: int) -> None:
@@ -100,6 +115,8 @@ def run_full_scan(user_id: int) -> None:
         conn.commit()
 
         new_count = 0
+        scan_started = now()
+        clean_slugs: list[str] = []   # scanners that finished without error
         scanners = registered()
         log.info("Scanning user %d across %d brokers", user_id, len(scanners))
 
@@ -132,7 +149,20 @@ def run_full_scan(user_id: int) -> None:
                         "AND COALESCE(profile_url,'') = COALESCE(?,'')",
                         (now(), user_id, scanner.slug, m.get("profile_url")),
                     )
+            clean_slugs.append(scanner.slug)
             time.sleep(scanner.rate_limit_seconds)
+
+        if REAL_DETECTION and clean_slugs:
+            # Listings we reported before but no longer find — and have not
+            # yet sent a removal request for — are dropped, so the report
+            # always reflects the latest real scan. Sites whose search
+            # errored this run are left untouched.
+            marks = ",".join("?" * len(clean_slugs))
+            conn.execute(
+                f"DELETE FROM exposures WHERE user_id = ? AND status IN ('found','manual') "
+                f"AND last_checked_at < ? AND broker_slug IN ({marks})",
+                (user_id, scan_started, *clean_slugs),
+            )
 
         conn.execute(
             "UPDATE scan_runs SET finished_at = ?, brokers_scanned = ?, "
