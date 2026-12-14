@@ -27,9 +27,11 @@ scanners are NOT registered (see ``scanners/__init__.py``).
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 import re
+import time
 from urllib.parse import urlparse
 
 import requests
@@ -204,14 +206,44 @@ def _other_state_in_url(url: str, abbr: str, full: str) -> bool:
 
 
 def _clean(text: str, limit: int) -> str:
-    text = re.sub(r"<[^>]+>", "", text or "")
+    text = html.unescape(re.sub(r"<[^>]+>", "", text or ""))
     text = re.sub(r"\s+", " ", text).strip()
     return text[:limit]
 
 
+def age_from_dob(dob: str) -> int | None:
+    """'07/26/1968' or '1968-07-26' -> current age; None if unparseable."""
+    m = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", dob or "")
+    if m:
+        mo, d, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    else:
+        m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", dob or "")
+        if not m:
+            return None
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    t = time.gmtime()
+    age = t.tm_year - y - ((t.tm_mon, t.tm_mday) < (mo, d))
+    return age if 0 < age < 120 else None
+
+
+_AGE_IN_TITLE = re.compile(r"(?:\((\d{2,3})\)|\bage:?\s*(\d{2,3})\b|,\s*(\d{2,3})\s*(?:-|,|$))", re.I)
+
+
+def age_conflict(title: str, age: int | None) -> bool:
+    """True when the page title states an age that can't be the customer's."""
+    if age is None:
+        return False
+    m = _AGE_IN_TITLE.search(title or "")
+    if not m:
+        return False
+    shown = int(next(g for g in m.groups() if g))
+    return abs(shown - age) > 2      # broker ages lag birthdays by a year or so
+
+
 def evaluate_result(result: dict, *, first: str, last: str, city: str,
                     state: str, domain: str, middle: str = "",
-                    street: str = "", phone: str = "") -> dict | None:
+                    street: str = "", phone: str = "",
+                    age: int | None = None) -> dict | None:
     """Decide what one search result is, for this customer.
 
     Three outcomes:
@@ -242,11 +274,14 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
 
     abbr, full = state_forms(state)
     city_n = _norm(city).strip()
-    street_hit = bool(street) and f" {street} " in hay
+    # Brokers abbreviate street types ("Cedar Lk" for "Cedar Lake"), so the
+    # house number plus the first street word is the reliable key.
+    street_short = " ".join(street.split()[:2]) if street else ""
+    street_hit = bool(street_short) and f" {street_short} " in hay
 
     # --- the customer's own address page -----------------------------------
     if _ADDRESS_PATH.search(path):
-        if not (street and f" {street} " in head):
+        if not (street_short and f" {street_short} " in head):
             return None
         fields = ["Home address"]
         if f" {first} " in hay and f" {last} " in hay:
@@ -259,6 +294,10 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
 
     # --- name must be in the title or URL itself ---------------------------
     if f" {first} " not in head or f" {last} " not in head:
+        return None
+
+    # --- a stated age that can't be the customer's -------------------------
+    if age_conflict(title, age):
         return None
 
     # --- location: nothing may contradict the customer's state --------------
@@ -279,7 +318,8 @@ def evaluate_result(result: dict, *, first: str, last: str, city: str,
         f" {first} {middle} {last} " in hay or f" {first} {middle[0]} {last} " in hay)
 
     status = "candidate"
-    if city_head and (street_hit or phone_hit):
+    if street_hit or phone_hit:
+        # The page shows the customer's own street address or phone number.
         confidence, status = 0.97, "found"
     elif city_head and middle_hit:
         confidence, status = 0.9, "found"
@@ -374,13 +414,13 @@ class SearchIndexScanner(BaseScanner):
         street = street_key(identifiers.get("address", "") or "")
         who = dict(first=first, last=last, city=city, state=state,
                    domain=self.domain, middle=middle_name(name),
-                   street=street, phone=identifiers.get("phone", "") or "")
+                   street=street, phone=identifiers.get("phone", "") or "",
+                   age=age_from_dob(identifiers.get("dob", "") or ""))
 
         results = brave_search(build_query(first, last, city, state, self.domain))
         if street:
             # Second query: the customer's own street address on this site.
-            import time as _t
-            _t.sleep(self.rate_limit_seconds)
+            time.sleep(self.rate_limit_seconds)
             abbr, _ = state_forms(state)
             q = f'"{street.title()}" {city} {abbr.upper()} site:{self.domain}'.replace("  ", " ")
             try:
