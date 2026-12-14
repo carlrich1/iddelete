@@ -32,10 +32,27 @@ def registered() -> list[Type[BaseScanner]]:
     return list(_REGISTRY)
 
 
-# Always-on mock scanner
-from . import mock  # noqa: E402,F401
+# Detection mode
+# ---------------
+# * BRAVE_SEARCH_API_KEY set  -> REAL detection via a public search index
+#   (scanners/search_index.py). Mock scanners are NOT registered, so
+#   customers only ever see listings that were actually found.
+# * otherwise                 -> mock scanners (demo data for development).
+REAL_DETECTION = bool(os.environ.get("BRAVE_SEARCH_API_KEY"))
 
-if os.environ.get("EY_REAL_SCANNERS") == "1":
+if REAL_DETECTION:
+    from . import search_index  # noqa: E402
+    search_index.register_all()
+else:
+    from . import mock  # noqa: E402,F401
+
+
+def detection_mode() -> str:
+    return "search_index" if REAL_DETECTION else "mock"
+
+
+# Legacy direct-to-broker skeletons (do not work; kept dormant).
+if os.environ.get("EY_REAL_SCANNERS") == "1" and not REAL_DETECTION:
     try:
         from . import whitepages  # noqa: F401
         from . import spokeo      # noqa: F401
@@ -68,6 +85,13 @@ def run_full_scan(user_id: int) -> None:
             return
 
         ident = _identifiers_for(user)
+        if REAL_DETECTION:
+            # Drop any demo (mock) exposures left from before real detection
+            # was switched on, so the report only contains real findings.
+            conn.execute(
+                "DELETE FROM exposures WHERE user_id = ? AND broker_slug LIKE 'mock-%'",
+                (user_id,),
+            )
         run = conn.execute(
             "INSERT INTO scan_runs(user_id, started_at, status) VALUES (?,?,?)",
             (user_id, now(), "running"),
